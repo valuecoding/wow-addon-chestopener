@@ -1,0 +1,5 @@
+## Interface: 110105
+## Title: ChestOpener
+## Notes: Automatically opens all chests in your bags when you open them
+## Author: enjoymygripz
+ChestOpener.lua 
