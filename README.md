@@ -1,10 +1,11 @@
-# ChestOpener
+﻿# ChestOpener
 
-Automatically opens all chests in your bags when you open them
+Oeffnet relevante PvP-Kisten und Marken automatisch
 
 ## Information
 
-- **Version:** 
+- **Version:** 12.0.5
+- **Author:** enjoymygripz
 - **CurseForge:** https://www.curseforge.com/wow/addons/chestopener
 
 ## Installation
@@ -15,4 +16,4 @@ Automatically opens all chests in your bags when you open them
 
 ## License
 
-See LICENSE file for details.
+See license/LICENSE file if present, otherwise All Rights Reserved by the author.

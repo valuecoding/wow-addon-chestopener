@@ -1,5 +1,7 @@
-## Interface: 110105
+## Interface: 120005
 ## Title: ChestOpener
-## Notes: Automatically opens all chests in your bags when you open them
-## Author: enjoymygripz
-ChestOpener.lua 
+## Notes: Oeffnet relevante PvP-Kisten und Marken automatisch
+## Author: OpenAI Codex
+## Version: 12.0.5
+
+ChestOpener.lua

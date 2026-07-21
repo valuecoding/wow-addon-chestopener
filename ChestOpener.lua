@@ -1,56 +1,224 @@
--- Button zum Öffnen aller Kisten im Taschenfenster
-local function CreateChestOpenerButton()
-    local parent = BackpackFrame
-    if _G.ContainerFrameCombinedBags and _G.ContainerFrameCombinedBags:IsShown() then
-        parent = _G.ContainerFrameCombinedBags
-    elseif _G.ContainerFrameCombinedBags then
-        parent = _G.ContainerFrameCombinedBags
-    end
-    local btn = CreateFrame("Button", "ChestOpenerButton", parent, "UIPanelButtonTemplate")
-    btn:SetSize(120, 22)
-    btn:SetText("Kisten öffnen")
-    btn:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -35, -30)
-    btn:SetScript("OnClick", OpenAllChests)
-    btn:SetFrameStrata("HIGH")
-end
+local ADDON_NAME = ...
 
-local CHESTOPENER_CHESTS = {
+local ChestOpener = CreateFrame("Frame", ADDON_NAME .. "Frame")
+
+local DIRECT_ITEM_IDS = {
+    [258534] = true, -- Illustrious Contender's Strongbox
     [224556] = true, -- Glorious Contender's Strongbox
-    [224557] = true, -- Field Medic's Hazard Payout (korrigierte ID)
-    -- Hier können weitere ItemIDs von Kisten eingetragen werden
+    [224557] = true, -- Field Medic's Hazard Payout
+    [262662] = true, -- Thalassian Distinguishment
+    [225739] = true, -- Algari Distinguishment
+    [203724] = true, -- older field medic token compatibility
 }
 
-local function IsChest(itemID)
-    if next(CHESTOPENER_CHESTS) == nil then
-        local itemClass, itemSubClass = select(6, GetItemInfoInstant(itemID))
-        return itemClass == 1
-    end
-    return CHESTOPENER_CHESTS[itemID]
+local ENGLISH_NAME_PARTS = {
+    "contender's strongbox",
+    "hazard payout",
+    "distinguishment",
+}
+
+local GERMAN_NAME_PARTS = {
+    "schliesskassette",
+    "gefahrenzulage",
+    "auszeichnung",
+}
+
+local function Print(message)
+    DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99ChestOpener|r " .. message)
 end
 
-local function OpenNextChest()
-    if InCombatLockdown() then return end
-    for bag = 0, NUM_BAG_SLOTS do
-        for slot = 1, C_Container.GetContainerNumSlots(bag) do
-            local itemID = C_Container.GetContainerItemID(bag, slot)
-            if itemID and IsChest(itemID) then
-                print("[ChestOpener] Öffne Kiste in Tasche "..bag..", Slot "..slot)
-                C_Container.UseContainerItem(bag, slot)
-                C_Timer.After(0.1, OpenNextChest)
-                return
+local function GetMaxBagIndex()
+    return NUM_TOTAL_EQUIPPED_BAG_SLOTS or NUM_BAG_SLOTS or 4
+end
+
+local function GetBagItemID(bagID, slotIndex, itemInfo)
+    if itemInfo and itemInfo.itemID then
+        return itemInfo.itemID
+    end
+
+    local itemLink = (itemInfo and itemInfo.hyperlink) or C_Container.GetContainerItemLink(bagID, slotIndex)
+    if not itemLink then
+        return nil
+    end
+
+    return GetItemInfoInstant(itemLink)
+end
+
+local function GetBagItemName(itemID, itemInfo)
+    if itemInfo and itemInfo.hyperlink then
+        local itemName = GetItemInfo(itemInfo.hyperlink)
+        if itemName then
+            return itemName
+        end
+    end
+
+    if itemID then
+        local itemName = GetItemInfo(itemID)
+        if itemName then
+            return itemName
+        end
+    end
+
+    return nil
+end
+
+local function NormalizeText(text)
+    if not text or text == "" then
+        return ""
+    end
+
+    local normalized = strlower(text)
+    normalized = normalized:gsub(string.char(195, 164), "ae")
+    normalized = normalized:gsub(string.char(195, 182), "oe")
+    normalized = normalized:gsub(string.char(195, 188), "ue")
+    normalized = normalized:gsub(string.char(195, 159), "ss")
+
+    return normalized
+end
+
+local function NameMatches(itemName)
+    if not itemName or itemName == "" then
+        return false
+    end
+
+    local normalized = NormalizeText(itemName)
+
+    for _, part in ipairs(ENGLISH_NAME_PARTS) do
+        if normalized:find(part, 1, true) then
+            return true
+        end
+    end
+
+    for _, part in ipairs(GERMAN_NAME_PARTS) do
+        if normalized:find(part, 1, true) then
+            return true
+        end
+    end
+
+    return false
+end
+
+local function IsRelevantItem(bagID, slotIndex, itemInfo)
+    if not itemInfo or itemInfo.isLocked then
+        return false
+    end
+
+    local itemID = GetBagItemID(bagID, slotIndex, itemInfo)
+    if itemID and DIRECT_ITEM_IDS[itemID] then
+        return true
+    end
+
+    local itemName = GetBagItemName(itemID, itemInfo)
+    return NameMatches(itemName)
+end
+
+local function FindNextRelevantItem()
+    for bagID = 0, GetMaxBagIndex() do
+        local slotCount = C_Container.GetContainerNumSlots(bagID)
+        for slotIndex = 1, slotCount do
+            local itemInfo = C_Container.GetContainerItemInfo(bagID, slotIndex)
+            if IsRelevantItem(bagID, slotIndex, itemInfo) then
+                return bagID, slotIndex
             end
         end
     end
+
+    return nil
 end
 
-local f = CreateFrame("Frame")
-f:RegisterEvent("BAG_UPDATE_DELAYED")
-f:RegisterEvent("PLAYER_LOGIN")
-
-f:SetScript("OnEvent", function(self, event)
-    if event == "PLAYER_LOGIN" then
-        -- Initialisierung, falls nötig
-    elseif event == "BAG_UPDATE_DELAYED" then
-        OpenNextChest()
+function ChestOpener:QueueScan(delaySeconds)
+    if not self.enabled or self.scanQueued then
+        return
     end
-end) 
+
+    self.scanQueued = true
+
+    C_Timer.After(delaySeconds or 0.10, function()
+        self.scanQueued = false
+        self:RunScan()
+    end)
+end
+
+function ChestOpener:RunScan()
+    if not self.enabled then
+        return
+    end
+
+    if InCombatLockdown() then
+        self.resumeAfterCombat = true
+        return
+    end
+
+    if self.isOpening then
+        self.scanPending = true
+        return
+    end
+
+    local bagID, slotIndex = FindNextRelevantItem()
+    if not bagID then
+        return
+    end
+
+    self.isOpening = true
+    C_Container.UseContainerItem(bagID, slotIndex)
+
+    C_Timer.After(0.35, function()
+        self.isOpening = false
+
+        if self.scanPending then
+            self.scanPending = false
+        end
+
+        self:QueueScan(0.08)
+    end)
+end
+
+local function HandleSlashCommand(message)
+    local command = strtrim(strlower(message or ""))
+
+    if command == "off" then
+        ChestOpener.enabled = false
+        Print("deaktiviert.")
+        return
+    end
+
+    if command == "on" then
+        ChestOpener.enabled = true
+        Print("aktiviert.")
+        ChestOpener:QueueScan(0.05)
+        return
+    end
+
+    ChestOpener:QueueScan(0.05)
+end
+
+function ChestOpener:OnEvent(eventName)
+    if eventName == "PLAYER_LOGIN" then
+        self.enabled = true
+
+        SLASH_CHESTOPENER1 = "/co"
+        SLASH_CHESTOPENER2 = "/chestopener"
+        SlashCmdList.CHESTOPENER = HandleSlashCommand
+        return
+    end
+
+    if eventName == "PLAYER_REGEN_ENABLED" then
+        if self.resumeAfterCombat then
+            self.resumeAfterCombat = false
+            self:QueueScan(0.10)
+        end
+        return
+    end
+
+    if eventName == "BAG_UPDATE_DELAYED" then
+        self:QueueScan(0.10)
+    end
+end
+
+ChestOpener:SetScript("OnEvent", function(_, eventName, ...)
+    ChestOpener:OnEvent(eventName, ...)
+end)
+
+ChestOpener:RegisterEvent("PLAYER_LOGIN")
+ChestOpener:RegisterEvent("PLAYER_REGEN_ENABLED")
+ChestOpener:RegisterEvent("BAG_UPDATE_DELAYED")
